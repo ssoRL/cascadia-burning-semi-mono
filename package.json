@@ -1,0 +1,19 @@
+{
+  "name": "cascadia-burning-font",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "bun build.js",
+    "build:lib": "bun build-lib.js",
+    "example": "bun run build && bun run build:lib && bun example/build.js"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "harfbuzzjs": "^1.6.4"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
+  }
+}
