@@ -603,22 +603,51 @@ function setNames(tables, upstreamFace, family, { style, weight, italic }) {
 // narrower than the two apart. Every one is drawn by one of the rules described
 // under "Rules" in README.md; a pair that no rule covers cannot be a ligature.
 
-// Letters whose left side is a straight vertical stem...
-const FLAT_LEFT = "bhkmnprBDEFHKLNPR";
-// ...and those that are once the left end of their crossbar is chopped off.
-const FLAT_LEFT_CHOPPED = "ft";
-// Letters whose right side is a straight vertical stem, some only once the
-// tail at its foot is chopped off (a, d, u).
-const FLAT_RIGHT = "adghjmnquHMN";
+// Letters with a part sticking out to the left of their left stem: the left
+// end of the crossbar...
+const STICKS_OUT_LEFT = "ft";
+// ...or to the right of their right stem: the tail at the foot of a, d and u.
+// The others have nothing there, or only in the italic.
+const STICKS_OUT_RIGHT = "adghjmnquHMN";
+// Letters whose left side is a straight stem, some only once the serifs on its
+// left are cut off (r).
+const FLAT_LEFT = "bhkmnpru";
+const SERIFS_LEFT = "r";
 // Letters with nothing above the x-height.
 const SHORT = "acegmnopqrsuvwxyz";
+// Letters with nothing above the x-height on their left, or on their right.
+const SHORT_LEFT = SHORT + "d";
+const SHORT_RIGHT = SHORT + "bhk";
+// Only the double quote: an apostrophe is half a cell wide already, so its
+// ligatures would have to fit it into no room at all, and it does not fit.
+const QUOTES = '"';
+// "apostrophes": how close a quote mark may come to the letter it leans over,
+// as a multiple of the thickness of a stem...
+const QUOTE_GAP = 0.3;
+// ...how close it may come to the edge of the ligature, in font units...
+const QUOTE_EDGE = 20;
+// ...and how much of its outer side bearing the letter must keep when it has
+// to make room.
+const QUOTE_LETTER_BEARING = 0.25;
 // The closest two letters that must not touch may come, as a multiple of the gap
-// between an "n" and the edge of its cell (letters normally sit two apart)...
+// between an "n" and the edge of its cell (letters normally sit two apart).
 const LIGATURE_MIN_GAP = 0.5;
-// ...how far a trimmed swoosh stays from the next letter's stem...
-const LIGATURE_SEPARATION = 0.75;
-// ...and how far a letter may move outwards, into its side bearing, to make room.
-const LIGATURE_MAX_OUTWARD = 0.25;
+// "a then a 'flat' letter": the gap between the two stems, as a multiple of the
+// thickness of a stem...
+const A_STEM_GAP = 0.6;
+// ...and how much of its outer side bearing each letter keeps.
+const A_BEARING = 0.5;
+// Narrowing a letter thins its stems but not its horizontal strokes. Taking the
+// outline from a bolder weight gives the stems back but fattens the rest, so
+// only this much of the lost thickness is made up for.
+const A_STEM_KEPT = 0.25;
+// "th", in font units (a cell is 1200): how far outwards the t and the h each
+// move from where they would be at the edges of the ligature...
+const TH_OUTWARD = 70;
+// ...how much further left the stem of the t goes, under its crossbar...
+const TH_STEM_LEFT = 160;
+// ...and how far the crossbar and the tail reach to the right of that stem.
+const TH_ARM = 275;
 
 /** Clip a polygon to the half-plane where inside(point) >= 0. */
 function clip(polygon, inside) {
@@ -640,11 +669,12 @@ function clip(polygon, inside) {
  * side ("left" or "right") of a glyph. Measured over the middle of the
  * x-height, where stems run straight, clear of serifs and tails; heights where
  * something else (a crossbar, the join of a bowl) widens the stroke are ignored.
+ * `shape` is the glyph as drawn in this style unless another is given.
  */
-function stemOf(ctx, glyph, side) {
+function stemOf(ctx, glyph, side, shape = ctx.shapeOf(glyph)) {
   const runs = [];
   for (let fraction = 0.4; fraction <= 0.7; fraction += 0.05) {
-    const run = ctx.shapeOf(glyph).runsAt(ctx.xHeight * fraction).at(side === "left" ? 0 : -1);
+    const run = shape.runsAt(ctx.xHeight * fraction).at(side === "left" ? 0 : -1);
     if (run) runs.push(run);
   }
   if (!runs.length) throw new Error(`${ctx.font.glyphName(glyph)} has no stem`);
@@ -657,11 +687,12 @@ function stemOf(ctx, glyph, side) {
  * A glyph's contours with everything beyond the given lines chopped off:
  * `left` and `right` are upright x coordinates (so the cuts lean with an
  * italic), either may be omitted. With `except: [bottom, top]`, that band of
- * heights is left whole. A dot floating above the letter is never touched.
+ * heights is left whole; `bottom` cuts away everything below that height. A
+ * dot floating above the letter is never touched. `outline` is the glyph as
+ * drawn in this style unless another is given.
  */
-function chopped(ctx, glyph, { left, right, except }) {
+function chopped(ctx, glyph, { left, right, except, bottom, outline = ctx.contoursOf(glyph) }) {
   const { slant } = ctx;
-  const outline = ctx.contoursOf(glyph);
   const bottomOf = (contour) => Math.min(...contour.map((point) => point.y));
   const bodyTop = Math.max(...outline.filter((contour) => bottomOf(contour) < ctx.xHeight / 2).flat().map((point) => point.y));
   const contours = [];
@@ -676,30 +707,46 @@ function chopped(ctx, glyph, { left, right, except }) {
     if (except) keep(clip(clip(polygon, (point) => point.y - except[0]), (point) => except[1] - point.y));
     if (left !== undefined) polygon = clip(polygon, (point) => point.x - point.y * slant - left);
     if (right !== undefined) polygon = clip(polygon, (point) => right - (point.x - point.y * slant));
+    if (bottom !== undefined) polygon = clip(polygon, (point) => point.y - bottom);
     keep(polygon);
   }
   return transformed(contours, { xx: 1, yx: 0, dx: 0 }); // rounded to the unit grid
 }
 
-/** The heights [bottom, top] between which the crossbar of an "f" or "t" sticks out to the left of its stem. */
-function crossbarOf(ctx, glyph) {
-  const stem = stemOf(ctx, glyph, "left");
-  const rows = [];
-  for (let y = 0; y <= ctx.xHeight * 1.2; y += 10) {
-    const run = ctx.shapeOf(glyph).runsAt(y)[0];
-    if (run && run[0] < stem.left - 0.3 * (stem.right - stem.left)) rows.push(y);
-  }
-  if (!rows.length) throw new Error(`${ctx.font.glyphName(glyph)} has no crossbar`);
-  return [rows[0] - 5, rows.at(-1) + 5];
-}
-
-/** An "i" or "l" reduced to its stem (and dot), with the stem's edges. */
-function bareStem(ctx, glyph) {
-  const stem = stemOf(ctx, glyph, "left");
-  return { ...stem, contours: chopped(ctx, glyph, stem) };
-}
-
 const moved = (contours, dx) => transformed(contours, { xx: 1, yx: 0, dx });
+
+/**
+ * An "i" or "l" without its tail, with the stem's edges. Where the tail is cut
+ * away the stem would end in a point (the outside of the curve into the tail is
+ * still there, the inside is not), so the foot is replaced by a block that
+ * carries the stem straight down to the baseline. Unless `serif` is set, what
+ * sticks out to the left of the stem (the serif at the top) goes too, leaving
+ * only the stem (and dot).
+ */
+function tailless(ctx, glyph, { serif = false } = {}) {
+  const stem = stemOf(ctx, glyph, "left");
+  // The block follows the stem's own edges, which in the italic lean a little
+  // more than the font's slant.
+  const [low, high] = [0.4, 0.7].map((fraction) => {
+    const y = Math.round(ctx.xHeight * fraction);
+    return { y, run: ctx.shapeOf(glyph).runsAt(y)[0] };
+  });
+  const lean = (high.run[0] - low.run[0]) / (high.y - low.y);
+  const top = low.y + 20; // overlapping the stem above
+  const corners = [
+    [low.run[0] - lean * low.y, 0],
+    [low.run[0] + lean * (top - low.y), top],
+    [low.run[1] + lean * (top - low.y), top],
+    [low.run[1] - lean * low.y, 0],
+  ];
+  const block = corners.map(([x, y]) => ({ x: Math.round(x + y * ctx.slant), y, on: true }));
+  // Wound the same way as the stem, or the overlap would come out as a hole.
+  const area = (contour) => contour.reduce((sum, p, i) => sum + p.x * contour[(i + 1) % contour.length].y - contour[(i + 1) % contour.length].x * p.y, 0);
+  const outline = ctx.contoursOf(glyph).reduce((a, b) => (Math.abs(area(a)) > Math.abs(area(b)) ? a : b));
+  if (Math.sign(area(block)) !== Math.sign(area(outline))) block.reverse();
+  const contours = chopped(ctx, glyph, { left: serif ? undefined : stem.left, right: stem.right, bottom: low.y });
+  return { ...stem, contours: [...contours, block] };
+}
 
 /** Where the outer edges of the stems of an "n" are in its cell (the bearings of a flat-sided letter), and how thick they are. */
 function flatBearings(ctx) {
@@ -707,21 +754,28 @@ function flatBearings(ctx) {
   return { left: runs[0][0], right: ctx.cell - runs.at(-1)[1], stem: runs[0][1] - runs[0][0] };
 }
 
-/** The narrowest horizontal gap between two sets of contours, the first to the left of the second. */
-function gapBetween(ctx, leftContours, rightContours) {
+/**
+ * The narrowest horizontal gap between two sets of contours, the first to the
+ * left of the second. With `reach`, each height of the first is also compared
+ * with the heights of the second up to that far above and below it, so that
+ * shapes which pass just over or under each other count as close too.
+ */
+function gapBetween(ctx, leftContours, rightContours, reach = 0) {
   const [a, b] = [new Shape(leftContours, ctx.slant), new Shape(rightContours, ctx.slant)];
+  const rows = [];
+  for (let y = -600; y <= 1800; y += 10) rows.push([a.runsAt(y).at(-1)?.[1] ?? -Infinity, b.runsAt(y)[0]?.[0] ?? Infinity]);
+  const span = Math.round(reach / 10);
   let gap = Infinity;
-  for (let y = -600; y <= 1800; y += 10) {
-    const [runsA, runsB] = [a.runsAt(y), b.runsAt(y)];
-    if (runsA.length && runsB.length) gap = Math.min(gap, runsB[0][0] - runsA.at(-1)[1]);
-  }
+  rows.forEach(([right], i) => {
+    for (const [, left] of rows.slice(Math.max(0, i - span), i + span + 1)) gap = Math.min(gap, left - right);
+  });
   return gap;
 }
 
 /**
- * Two flat-sided shapes placed at the outer edges of a ligature can end up too
- * far apart once serifs and tails are gone. Returns how far each has to move
- * towards the middle to close the gap to what a bare stem next to an "n" gets.
+ * Two shapes placed at the outer edges of a ligature can end up too far apart
+ * once serifs and tails are gone. Returns how far each has to move towards the
+ * middle to close the gap to what a bare stem next to an "n" gets.
  */
 function closeUp(ctx, left, right) {
   return Math.max(0, gapBetween(ctx, left, right) - (ctx.cell / 2 - flatBearings(ctx).stem)) / 2;
@@ -733,54 +787,14 @@ function closeUp(ctx, left, right) {
  * the first letter, reaching no further left than an "l" normally does.
  */
 function placedStem(ctx, glyph, char, dx, before) {
-  const stem = bareStem(ctx, glyph);
   if (char === "l") {
-    const serifed = moved(chopped(ctx, glyph, { right: stem.right }), dx);
+    const serifed = moved(tailless(ctx, glyph, { serif: true }).contours, dx);
     const fits = before
       ? gapBetween(ctx, before, serifed) >= LIGATURE_MIN_GAP * flatBearings(ctx).left
       : new Shape(serifed, ctx.slant).xMin >= ctx.shapeOf(glyph).xMin;
     if (fits) return serifed;
   }
-  return moved(stem.contours, dx);
-}
-
-/**
- * Two shapes at the outer edges of a ligature that come too close: move them
- * apart, into their outer side bearings, until the gap is wide enough. Returns
- * the contours, or null if that takes too much.
- */
-function spreadApart(ctx, left, right) {
-  const bearing = flatBearings(ctx).left;
-  const spread = Math.max(0, LIGATURE_MIN_GAP * bearing - gapBetween(ctx, left, right)) / 2;
-  return spread > LIGATURE_MAX_OUTWARD * bearing ? null : [...moved(left, -spread), ...moved(right, spread)];
-}
-
-/**
- * A "t" made to reach over a short letter whose top is at `top`: the crossbar
- * moves up to clear it, the tail is chopped off and the stem moves under the
- * middle of the crossbar.
- */
-function raisedT(ctx, glyph, top) {
-  const { slant } = ctx;
-  const outline = ctx.contoursOf(glyph);
-  const extent = (contour, axis) => [Math.min(...contour.map((p) => p[axis])), Math.max(...contour.map((p) => p[axis]))];
-  const width = (contour) => extent(contour, "x")[1] - extent(contour, "x")[0];
-  // The crossbar is drawn as a contour of its own.
-  const bar = outline.filter((contour) => extent(contour, "y")[0] > ctx.xHeight / 2).sort((a, b) => width(b) - width(a))[0];
-  if (!bar || outline.length < 2) throw new Error(`${ctx.font.glyphName(glyph)} has no separate crossbar`);
-  const [barBottom, barTop] = extent(bar, "y");
-  const stemTop = Math.max(...outline.filter((contour) => contour !== bar).flat().map((p) => p.y));
-  const lift = Math.min(top + LIGATURE_MIN_GAP * flatBearings(ctx).left - barBottom, stemTop - barTop);
-  if (barBottom + lift <= top) return null; // the stem is too short to carry the bar over the letter
-  const raised = bar.map((p) => ({ ...p, x: p.x + lift * slant, y: p.y + lift }));
-
-  const stem = stemOf(ctx, glyph, "left");
-  const barShape = new Shape([bar], slant);
-  const shift = (barShape.xMin + barShape.xMax) / 2 - (stem.left + stem.right) / 2;
-  const stemContours = chopped(ctx, glyph, { right: stem.right }).filter(
-    (contour) => extent(contour, "y")[0] < barBottom && width(contour) <= 1.5 * (stem.right - stem.left) + (extent(contour, "y")[1] - extent(contour, "y")[0]) * Math.abs(slant),
-  );
-  return [...moved(stemContours, shift), ...moved([raised], 0)];
+  return moved(tailless(ctx, glyph).contours, dx);
 }
 
 /**
@@ -791,41 +805,50 @@ function raisedT(ctx, glyph, top) {
  */
 const RULES = [
   {
-    name: "double ll, ff, tt",
-    applies: (first, second) => first === second && "lft".includes(first),
+    name: "apostrophes",
+    applies: (first, second) => (QUOTES.includes(first) && SHORT_LEFT.includes(second)) || (SHORT_RIGHT.includes(first) && QUOTES.includes(second)),
     design(ctx, first, second, width, chars) {
-      const bearings = flatBearings(ctx);
-      if (chars[0] === "l") {
-        // Two stems without tails; the serifs at the top stay where there is room.
-        const stem = bareStem(ctx, first);
-        const [left, right] = [bearings.left - stem.left, width - bearings.right - stem.right];
-        const shift = closeUp(ctx, moved(stem.contours, left), moved(stem.contours, right));
-        const l = placedStem(ctx, first, "l", left + shift);
-        return [...l, ...placedStem(ctx, second, "l", right - shift, l)];
-      }
-      // Both letters stay at the outer edges, which overlaps their crossbars.
-      // Outside the crossbar's height, the left one is cut short of the right
-      // one's stem.
-      const offset = width - ctx.metrics[second].advance;
-      const right = stemOf(ctx, first, "left").left + offset - LIGATURE_SEPARATION * bearings.left;
-      return [...chopped(ctx, first, { right, except: crossbarOf(ctx, first) }), ...moved(ctx.contoursOf(second), offset)];
+      // Worked out with the quote mark on the left; the other way round is the
+      // same thing mirrored (`side` is -1).
+      const quoteFirst = QUOTES.includes(chars[0]);
+      const [quote, letter] = (quoteFirst ? [first, second] : [second, first]).map(ctx.contoursOf);
+      const [quoteShape, letterShape] = [new Shape(quote, ctx.slant), new Shape(letter, ctx.slant)];
+      const clearance = QUOTE_GAP * flatBearings(ctx).stem;
+      // Measured upright, the edges of an italic cell are where its slanted
+      // sides cross the middle of the x-height.
+      const lean = (ctx.slant * ctx.xHeight) / 2;
+      // The letter starts where it would be at its edge of the ligature, the
+      // quote mark as far out at the other edge as it may go...
+      const letterDx = quoteFirst ? width - ctx.metrics[second].advance : 0;
+      const quoteDx = quoteFirst ? QUOTE_EDGE - lean - quoteShape.xMin : width - QUOTE_EDGE - lean - quoteShape.xMax;
+      const gap = quoteFirst
+        ? gapBetween(ctx, moved(quote, quoteDx), moved(letter, letterDx), clearance)
+        : gapBetween(ctx, moved(letter, letterDx), moved(quote, quoteDx), clearance);
+      // ...and the quote mark then moves in over the letter as far as it can,
+      // though no further in than it would normally sit.
+      const natural = quoteFirst ? 0 : width - ctx.metrics[second].advance;
+      const inward = Math.min(gap - clearance, Math.abs(natural - quoteDx));
+      // If even at the edge it is too close, the letter moves out of its way,
+      // into its side bearing.
+      const outward = Math.max(0, -inward);
+      // (The bearing of its body: an italic ascender may reach out of the cell.)
+      const body = [];
+      for (let y = 0; y <= ctx.xHeight; y += 20) body.push(...letterShape.runsAt(y).flat());
+      const bearing = quoteFirst ? ctx.metrics[second].advance - lean - Math.max(...body) : Math.min(...body) + lean;
+      if (outward > Math.max(0, (1 - QUOTE_LETTER_BEARING) * bearing)) return null;
+      const side = quoteFirst ? 1 : -1;
+      return [...moved(quote, quoteDx + side * Math.max(0, inward)), ...moved(letter, letterDx + side * outward)];
     },
   },
   {
-    name: "i or l then flat left letter",
-    applies: (first, second) => "il".includes(first) && (FLAT_LEFT + FLAT_LEFT_CHOPPED).includes(second),
-    design(ctx, first, second, width, chars) {
-      // The stem goes at the far left, as close to the edge as the stem of an
-      // "n" is to the edge of its cell; the second letter stays where it would
-      // be at the right.
-      const stem = bareStem(ctx, first);
-      const left = flatBearings(ctx).left - stem.left;
-      const letter = moved(
-        FLAT_LEFT_CHOPPED.includes(chars[1]) ? chopped(ctx, second, { left: stemOf(ctx, second, "left").left }) : ctx.contoursOf(second),
-        width - ctx.metrics[second].advance,
-      );
-      const shift = closeUp(ctx, moved(stem.contours, left), letter);
-      return [...placedStem(ctx, first, chars[0], left + shift), ...moved(letter, -shift)];
+    name: "double ll",
+    applies: (first, second) => first === "l" && second === "l",
+    design(ctx, first, second, width) {
+      // Both stay where they would be at the outer edges. The left one keeps
+      // the serif at its top and loses its tail; the right one loses the serif,
+      // which would reach across to the left one, and keeps its tail.
+      const right = chopped(ctx, second, { left: stemOf(ctx, second, "left").left });
+      return [...tailless(ctx, first, { serif: true }).contours, ...moved(right, width - ctx.metrics[second].advance)];
     },
   },
   {
@@ -836,55 +859,125 @@ const RULES = [
       // the far right, as close to the edge as the right stem of an "n" is to
       // the edge of its cell; the serif at its top reaches over the short letter.
       const bearings = flatBearings(ctx);
-      const stem = stemOf(ctx, second, "left");
+      const stem = tailless(ctx, second, { serif: true });
       const letter = moved(ctx.contoursOf(first), 0);
-      const l = moved(chopped(ctx, second, { right: stem.right }), width - bearings.right - stem.right);
+      const l = moved(stem.contours, width - bearings.right - stem.right);
       if (gapBetween(ctx, letter, l) < LIGATURE_MIN_GAP * bearings.left) return null;
       return [...letter, ...l];
     },
   },
   {
-    name: "Flat right letter, then i or l",
-    applies: (first, second) => FLAT_RIGHT.includes(first) && "il".includes(second),
+    name: "i or l, where-ever",
+    applies: (first, second) => [first, second].some((char) => "il".includes(char)) && [first, second].every((char) => /^[a-zA-Z]$/.test(char)),
     design(ctx, first, second, width, chars) {
-      // The mirror image of "i or l then flat left letter": the first letter
-      // stays put, less anything beyond its right stem, and the stem goes at
-      // the far right.
-      const stem = bareStem(ctx, second);
-      const right = width - flatBearings(ctx).right - stem.right;
-      const letter = moved(chopped(ctx, first, { right: stemOf(ctx, first, "right").right }), 0);
-      const shift = closeUp(ctx, letter, moved(stem.contours, right));
-      const placed = moved(letter, shift);
-      return [...placed, ...placedStem(ctx, second, chars[1], right - shift, placed)];
+      // An "i" or "l" is reduced to its stem and goes at the outer edge of the
+      // ligature, as close to it as the stem of an "n" is to the edge of its
+      // cell. Any other letter stays where it would be at its edge, less what
+      // sticks out beyond its stem on the side facing the stem.
+      const bearings = flatBearings(ctx);
+      const [leftIsStem, rightIsStem] = chars.map((char) => "il".includes(char));
+      const leftStem = tailless(ctx, first);
+      const rightStem = tailless(ctx, second);
+      const leftDx = leftIsStem ? bearings.left - leftStem.left : 0;
+      const rightDx = rightIsStem ? width - bearings.right - rightStem.right : width - ctx.metrics[second].advance;
+      const left = leftIsStem
+        ? leftStem.contours
+        : STICKS_OUT_RIGHT.includes(chars[0])
+          ? chopped(ctx, first, { right: stemOf(ctx, first, "right").right })
+          : ctx.contoursOf(first);
+      const right = rightIsStem
+        ? rightStem.contours
+        : STICKS_OUT_LEFT.includes(chars[1])
+          ? chopped(ctx, second, { left: stemOf(ctx, second, "left").left })
+          : ctx.contoursOf(second);
+      if (gapBetween(ctx, moved(left, leftDx), moved(right, rightDx)) < LIGATURE_MIN_GAP * bearings.left) return null;
+      // Too far apart, they are centred; an "l" then gets its serif back if there is room.
+      const shift = closeUp(ctx, moved(left, leftDx), moved(right, rightDx));
+      const placedLeft = leftIsStem ? placedStem(ctx, first, chars[0], leftDx + shift) : moved(left, leftDx + shift);
+      const placedRight = rightIsStem ? placedStem(ctx, second, chars[1], rightDx - shift, placedLeft) : moved(right, rightDx - shift);
+      return [...placedLeft, ...placedRight];
     },
   },
   {
-    name: "T, then a short letter",
-    applies: (first, second) => first === "T" && SHORT.includes(second),
+    name: "th",
+    applies: (first, second) => first === "t" && second === "h",
     design(ctx, first, second, width) {
-      // Both start at the outer edges, which puts the short letter under the
-      // right arm of the "T" but too close to its stem. They move apart, into
-      // their outer side bearings, until the gap is wide enough; if that takes
-      // too much, the pair does not fit.
-      const short = moved(ctx.contoursOf(second), width - ctx.metrics[second].advance);
-      return spreadApart(ctx, moved(ctx.contoursOf(first), 0), short);
+      const outline = ctx.contoursOf(first);
+      const shape = ctx.shapeOf(first);
+      const stem = stemOf(ctx, first, "left");
+      // The edges of the stem at any height: in the italic it leans a little
+      // more than the font's slant.
+      const [low, high] = [0.4, 0.7].map((fraction) => ({ y: ctx.xHeight * fraction, run: shape.runsAt(ctx.xHeight * fraction)[0] }));
+      const lean = (high.run[0] - low.run[0]) / (high.y - low.y);
+      const edge = (side, y) => low.run[side] + lean * (y - low.y);
+      // The heights between which the crossbar sticks out to the left of the stem.
+      const rows = [];
+      for (let y = 0; y <= ctx.xHeight * 1.2; y += 5) {
+        const run = shape.runsAt(y)[0];
+        if (run && run[0] < edge(0, y) - 0.3 * (stem.right - stem.left)) rows.push(y);
+      }
+      if (!rows.length) throw new Error("t has no crossbar");
+      const bar = [rows[0] - 2, rows.at(-1) + 3];
+
+      /** The t cut down to the part where every one of `tests` (of a point, in upright coordinates) is positive. */
+      const cut = (...tests) =>
+        outline
+          .map((contour) => tests.reduce((polygon, test) => clip(polygon, (point) => test({ x: point.x - point.y * ctx.slant, y: point.y })), flatten(contour)))
+          .filter((polygon) => polygon.length >= 3)
+          .map((polygon) => polygon.map((point) => ({ ...point, on: true })));
+      const split = ctx.xHeight * 0.4; // below the crossbar, where the stem is plain
+      const t = [
+        // The stem, from there up...
+        ...cut((p) => p.y - (split - 10), (p) => p.x - (edge(0, p.y) - 1), (p) => edge(1, p.y) + 1 - p.x),
+        // ...the crossbar, which stays put while the stem moves left under it,
+        // cut off on the right as far from the stem as the tail...
+        ...moved(cut((p) => p.y - bar[0], (p) => bar[1] - p.y, (p) => stem.right + TH_ARM - TH_STEM_LEFT - p.x), TH_STEM_LEFT),
+        // ...and the foot with the tail cut short.
+        ...cut((p) => split + 10 - p.y, (p) => stem.right + TH_ARM - p.x),
+      ];
+      return [...moved(t, -TH_OUTWARD - TH_STEM_LEFT), ...moved(ctx.contoursOf(second), width - ctx.metrics[second].advance + TH_OUTWARD)];
     },
   },
   {
-    name: "a t beside a short letter",
-    applies: (first, second) => (first === "t" && SHORT.includes(second)) || (SHORT.includes(first) && second === "t"),
+    name: "a then a 'flat' letter",
+    applies: (first, second) => first === "a" && FLAT_LEFT.includes(second),
     design(ctx, first, second, width, chars) {
-      // As with the "T": both start at the outer edges, which puts the short
-      // letter under one arm of the raised crossbar, then move apart if the
-      // stem is too close.
-      const tFirst = chars[0] === "t";
-      const [tGlyph, shortGlyph] = tFirst ? [first, second] : [second, first];
-      const t = raisedT(ctx, tGlyph, new Shape(ctx.contoursOf(shortGlyph), 0).polygons.flat().reduce((top, p) => Math.max(top, p.y), 0));
-      if (!t) return null;
-      if (tFirst) return spreadApart(ctx, t, moved(ctx.contoursOf(second), width - ctx.metrics[second].advance));
-      // Without its tail the "t" ends sooner: it moves right to end where it used to.
-      const slack = ctx.shapeOf(tGlyph).xMax - new Shape(t, ctx.slant).xMax;
-      return spreadApart(ctx, moved(ctx.contoursOf(first), 0), moved(t, width - ctx.metrics[second].advance + slack));
+      const n = ctx.glyphOf("n");
+      const stemAt = (weight) => new Shape(ctx.outlineAt(weight, n), ctx.slant).firstStrokeWidth(ctx.xHeight / 2);
+      const stem = stemAt(ctx.weight);
+      // Each letter moves outwards, into its side bearing; the stems that face
+      // each other come close; what room is left decides how narrow the two get.
+      const leftBearing = A_BEARING * ctx.shapeOf(first).xMin;
+      const rightBearing = A_BEARING * (ctx.metrics[second].advance - ctx.shapeOf(second).xMax);
+      const room = width - leftBearing - rightBearing - A_STEM_GAP * stem;
+
+      /** The two letters taken from the given weight, cut flat where they face each other, and how narrow they must be to fit. */
+      const fitted = (weight) => {
+        // Letters that were redrawn for this font (m) only exist at its own weight.
+        const outlineOf = (glyph) => (weight === ctx.weight || ctx.changed.has(glyph) ? ctx.contoursOf(glyph) : ctx.outlineAt(weight, glyph));
+        const [a, letter] = [outlineOf(first), outlineOf(second)];
+        const left = chopped(ctx, first, { outline: a, right: stemOf(ctx, first, "right", new Shape(a, ctx.slant)).right });
+        const right = SERIFS_LEFT.includes(chars[1])
+          ? chopped(ctx, second, { outline: letter, left: stemOf(ctx, second, "left", new Shape(letter, ctx.slant)).left })
+          : letter;
+        const [leftShape, rightShape] = [new Shape(left, ctx.slant), new Shape(right, ctx.slant)];
+        return { left, right, leftShape, rightShape, scale: room / (leftShape.xMax - leftShape.xMin + rightShape.xMax - rightShape.xMin) };
+      };
+      // Narrowing thins the stems, so the letters are taken from a slightly
+      // bolder weight, which in turn changes how narrow they have to be.
+      let weight = ctx.weight;
+      for (let pass = 0; pass < 2; pass++) {
+        const { scale } = fitted(weight);
+        let best = Infinity;
+        for (let candidate = ctx.weight; candidate <= 700; candidate += 10) {
+          const error = Math.abs(stemAt(candidate) * scale - stem * (scale + (1 - scale) * A_STEM_KEPT));
+          if (error < best) [best, weight] = [error, candidate];
+        }
+      }
+      const { left, right, leftShape, rightShape, scale } = fitted(weight);
+      // Upright x' = anchor' + scale * (x - anchor); the slant is kept.
+      const narrowed = (contours, from, to) => transformed(contours, { xx: scale, yx: (1 - scale) * ctx.slant, dx: to - scale * from });
+      return [...narrowed(left, leftShape.xMin, leftBearing), ...narrowed(right, rightShape.xMax, width - rightBearing)];
     },
   },
 ];
@@ -1071,7 +1164,7 @@ async function prepareStyle({ style, weight, italic }) {
 }
 
 /** Serialise a font from a prepared style's tables plus the given glyphs and metrics. */
-function assemble(ctx, family, { glyphs, metrics, maxima, replace = {} }) {
+function assemble(ctx, family, { glyphs, metrics, maxima, replace = {}, dir = DIST }) {
   const tables = new Map([...ctx.tables].map(([tag, bytes]) => [tag, bytes.slice()]));
   for (const [tag, bytes] of Object.entries(replace)) tables.set(tag, bytes);
   writeGlyphs(tables, glyphs);
@@ -1081,31 +1174,42 @@ function assemble(ctx, family, { glyphs, metrics, maxima, replace = {} }) {
   maxp.setUint16(6, Math.max(maxp.getUint16(6), maxima.points));
   maxp.setUint16(8, Math.max(maxp.getUint16(8), maxima.contours));
   setNames(tables, ctx.face, family, ctx);
-  const path = join(DIST, `${family.replaceAll(" ", "")}-${ctx.style.replaceAll(" ", "")}.ttf`);
+  const path = join(dir, `${family.replaceAll(" ", "")}-${ctx.style.replaceAll(" ", "")}.ttf`);
   writeFileSync(path, writeSfnt(tables));
   return path;
 }
 
-/** The ligatured companion: the same font plus one glyph per pair in ligatures.json. */
-function assembleLigatured(ctx, pairs) {
+/**
+ * The font plus one glyph for each of `designs` ({ pair, width, contours }),
+ * which replaces that pair of characters. Written to `dir` under the name `family`.
+ */
+function assembleWithLigatures(ctx, family, designs, dir) {
   const glyphs = [...ctx.glyphs];
   const metrics = [...ctx.metrics];
   const maxima = { ...ctx.maxima };
-  const ligatures = pairs.map((pair) => {
-    const design = designLigature(ctx, pair);
-    if (!design) throw new Error(`ligature "${pair}" cannot be made by any of the rules in README.md (${ctx.style})`);
+  const ligatures = designs.map((design) => {
     const encoded = encodeSimpleGlyph(design.contours);
     glyphs.push(encoded.bytes);
     metrics.push({ advance: design.width, lsb: encoded.bounds.xMin });
     maxima.points = Math.max(maxima.points, encoded.pointCount);
     maxima.contours = Math.max(maxima.contours, encoded.contourCount);
-    const [first, second] = [...pair].map(ctx.glyphOf);
+    const [first, second] = [...design.pair].map(ctx.glyphOf);
     return { first, second, glyph: glyphs.length - 1 };
   });
   // The new glyphs have no names: switch to a post table without glyph names.
   const post = ctx.tables.get("post").slice(0, 32);
   view(post).setUint32(0, 0x00030000);
-  return assemble(ctx, LIGATURED_FAMILY, { glyphs, metrics, maxima, replace: { GSUB: ligatureGsub(ligatures), post } });
+  return assemble(ctx, family, { glyphs, metrics, maxima, dir, replace: { GSUB: ligatureGsub(ligatures), post } });
+}
+
+/** The ligatured companion: the same font plus one glyph per pair in ligatures.json. */
+function assembleLigatured(ctx, pairs) {
+  const designs = pairs.map((pair) => {
+    const design = designLigature(ctx, pair);
+    if (!design) throw new Error(`ligature "${pair}" cannot be made by any of the rules in README.md (${ctx.style})`);
+    return { pair, ...design };
+  });
+  return assembleWithLigatures(ctx, LIGATURED_FAMILY, designs);
 }
 
 /** Record every character of this style whose width is not one cell: code point -> cells. */

@@ -35,7 +35,9 @@ working towards it deliberately, one rule at a time:
 2. Implement exactly that rule as an entry in `RULES` in `build.js`, named
    after its README heading and in README order (the first matching rule draws
    a pair). Do not invent ligatures no rule describes; an earlier automatic
-   approach and any condensing ("smooshing") of letters were rejected.
+   approach and condensing ("smooshing") letters on our own initiative were
+   rejected. Letters are only narrowed where a rule asks for it in words (so
+   far "a then a 'flat' letter").
 3. Add the pairs the rule yields to `ligatures.json` (order = desirability;
    doubles first, then README rule order). The build throws if a listed pair
    cannot be made by a rule in every style.
@@ -44,11 +46,23 @@ working towards it deliberately, one rule at a time:
    The user then writes more rules.
 
 If the user says they did not like how a rule turned out, remove its code and
-pairs. Rules removed so far: "f then a short letter" and "th".
+pairs. Rules removed so far: "f then a short letter", an early "th", "a t beside a
+short letter" (raised crossbar; it read as a small capital T), "T, then a
+short letter", "t followed by a lowercase letter" (the t and the other letter
+narrowed to fit: did not look good), and the ff and tt doubles. The two
+flat-letter rules for i and l were folded into "i or l, where-ever".
+
+The current "th" rule was chosen by the user from 80 rendered variants (a
+throwaway page of one-ligature fonts, since deleted), and its README text was
+written on request to describe the pick. For a pair the user really wants,
+offering such a page of numbered variants works well. Its three distances
+(`TH_OUTWARD`, `TH_STEM_LEFT`, `TH_ARM`) are the chosen variant's, not derived.
 
 Standing preferences from the user:
 
-- An "l" keeps the serif at its top left whenever there is room.
+- An "l" keeps the serif at its top left whenever there is room (in "ll" the
+  README says which l keeps what).
+- An i or l that loses its tail gets a squared-off foot, never a point.
 - Bold was dropped so that ligatures only have to work in Regular and Italic.
 - If something is unclear or does not fit, stop and say so rather than bend a
   rule. Where a rule needed a judgement call (which letters count as "flat",
@@ -64,15 +78,26 @@ so the same code serves the italic.
 - `chopped(ctx, glyph, { left, right, except })`: cut away everything beyond
   those lines (optionally sparing a band of heights). Output is flattened
   polygons; pieces overlap on purpose, abutting pieces leave hairline seams.
-- `bareStem`, `placedStem`: an i or l as a stem; `placedStem` keeps the l's
-  top-left serif if it fits.
+- `tailless`, `placedStem`: an i or l as a stem with a filled foot;
+  `placedStem` keeps the l's top-left serif if it fits. Italic stems lean
+  more than the font's slant, so the foot follows the stem's own edges.
 - `flatBearings`: the side bearings and stem width of "n", the reference for
-  spacing. `gapBetween`: narrowest horizontal gap between two shapes.
+  spacing. `gapBetween`: narrowest horizontal gap between two shapes (row by
+  row; pass `reach` to also catch shapes passing just over or under each
+  other, as the quote marks do).
   `closeUp`: centres a pair whose letters would sit too far apart.
-- Letter sets (`FLAT_LEFT`, `FLAT_RIGHT`, `SHORT`, ...) and the spacing limits
-  (`LIGATURE_MIN_GAP`, ...) are constants above the helpers.
+- `stemOf` and `chopped` take an optional shape / `outline`, for letters
+  drawn from another weight with `ctx.outlineAt(weight, glyph)` (narrowed
+  letters use a slightly bolder one; full stem compensation looked bold).
+- Letter sets (`STICKS_OUT_LEFT`, `STICKS_OUT_RIGHT`, `FLAT_LEFT`, `SHORT`)
+  and the spacing constants are above the helpers.
 - `ctx.contoursOf(glyph)` gives a glyph as drawn in this style (m and w are
   redrawn wide); `ctx.shapeOf(glyph)` the measurable `Shape`.
+
+The "apostrophes" rule only makes pairs with the double quote. The apostrophe
+is half a cell already (`NARROW`), so its ligature would be exactly as wide as
+the letter alone, and it does not fit over any letter; the user has been told.
+In the italic, measure cell edges upright at mid x-height (see that rule).
 
 Glyph anatomy worth knowing: the l's top serif is a separate contour; i and j
 have a dot contour that must not be clipped; Cascadia's r has serifs on the
@@ -95,4 +120,4 @@ left; in the italic, i, l, a, d, u are cursive with curved tails.
 
 - bun and plain JS for build scripts (no Python). TypeScript only in `src/`.
 - Do not commit; the user reviews the working tree and commits.
-- Do not edit README.md; it is the user's spec.
+- Do not edit README.md unless asked; it is the user's spec.

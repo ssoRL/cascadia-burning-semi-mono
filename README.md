@@ -25,9 +25,9 @@ ligatured font. And:
 compressTo(line: string, length: number, seed: number): number[]
 ```
 That will find how to compress a line down to length giving you the indexes of
-the characters that should be ligatured together to achieve this. `length` should
-be a multiple of 0.5, `seed` is an integer used to break ties in determining
-which ligature to use (line number is a good option for this).
+the characters that should be ligatured together to achieve this. The `length`
+should be a multiple of 0.5, while `seed` is an integer used to break ties in
+determining which ligature to use (line number is a good option for this).
 
 ## Ligatures
 
@@ -43,40 +43,40 @@ ensure that the font compression doesn't favor either side more.
 
 What follows here are a series of rules or how to create ligatured pairs.
 
-#### double ll, ff, tt
+#### apostrophes
 
-The 'l's lose their swooshes. The left t and f lose a bit of their swoosh so
-that they maintain a bit of separation, but otherwise the crossbas meet.
+a ' or " before a letter with a short left (like e or d) or after a letter with
+a sort right (like e or b) should move over to be slightly over it and take up
+less space.
 
-#### i or l then flat left letter
+#### double ll
 
-when an i or l comes before a letter that is flat on the left such as n, r, h,
-b, etc., shift the i or l over to right next to it and cut away anything that
-sticks out to the side (the tails on the i, the swooshes on the l) so that it
-can be all the way on the left of the ligature and not mess up the kerning too
-bad.
-
-In addition, letters such as t and f that are flat but for a protruding bit
-can have that chopped off to make them flat.
+The right l loses its swoosh, and the left loses its tail. When an 'l' loses
+its tail, it should be filled so the vertical stem doesn't end with a point.
 
 #### short letter, then l
 
 Cut off the 'l's tail and shift them as close as needed. The top of the l can
 be above the other char, but they shouldn't touch.
 
-#### Flat right letter, then i or l
+#### i or l, where-ever
 
-letters that are flat on the right such as h, m, d, etc can be pushed together
-with i or l to the right, similar to the above rule. In addition, letter like a
-that have only a aesthetic tail preventing them from being flat can have that
-tail chopped off for the same.
+'i' and 'l' can be pushed up against the letter beside them. Remove any part
+of that letter that sticks out (like the tail of 'a' or the left crossbars of
+'t' and 'f') and also the swooshes of the 'l's and the tails of the 'i's
 
-#### T, then a short letter
+#### th
 
-Slide the letter over to be under the T
+The 't' goes as far left as it can: the left end of its crossbar sits at the
+edge of the ligature, and the stem moves left under it until only about half
+a stem's width of crossbar is left sticking out on that side. The right side
+of the crossbar and the tail are both cut short, to a bit more than a stem's
+width past the stem, and move left with it. The 'h' is untouched but shifts a
+little to the right. The two don't touch.
 
-#### a t beside a short letter
+#### a then a 'flat' letter
 
-move the cross bar up enough to go over the short letter and chop the 't's tail.
-Then move the stem over to roughly the center of the crossbar. Finally, move
-the short letter under the 't's crossbar. Can happen from either side.
+When an a is followed by a letter than is flat on the left side, or, like 'r'
+can be made flat by cutting of its left tail, cut off the a's tail and make it
+closer to the letter on its right and make both a little narrower and shift them
+outwards so that kerning remains reasonable with the letters around them.
