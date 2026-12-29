@@ -648,6 +648,11 @@ const TH_OUTWARD = 70;
 const TH_STEM_LEFT = 160;
 // ...and how far the crossbar and the tail reach to the right of that stem.
 const TH_ARM = 275;
+// "tt" and "ff", in font units: how far apart the two stems are (they would be
+// about 390 apart with the letters at the edges of the ligature)...
+const DOUBLE_STEMS_APART = 600;
+// ...and how much is cut off the tail of the second t.
+const TT_TAIL_SHORTER = 80;
 
 /** Clip a polygon to the half-plane where inside(point) >= 0. */
 function clip(polygon, inside) {
@@ -681,6 +686,69 @@ function stemOf(ctx, glyph, side, shape = ctx.shapeOf(glyph)) {
   const narrowest = Math.min(...runs.map(([from, to]) => to - from));
   const stem = runs.filter(([from, to]) => to - from <= 1.15 * narrowest);
   return { left: Math.min(...stem.map((run) => run[0])), right: Math.max(...stem.map((run) => run[1])) };
+}
+
+/**
+ * Two of the same letter, a t or an f, sharing one crossbar. Both move outwards
+ * by the same amount. The end of the first (`end`: "bottom" for the tail of a
+ * t, "top" for the hook of an f) runs into the stem of the second; the same end
+ * of the second is cut short by `shorter`.
+ */
+function doubled(ctx, glyph, width, { end, shorter = 0 }) {
+  const advance = ctx.metrics[glyph].advance;
+  const outline = ctx.contoursOf(glyph);
+  const shape = ctx.shapeOf(glyph);
+  const stem = stemOf(ctx, glyph, "left");
+  const thickness = stem.right - stem.left;
+  // The edges of the stem at any height: in the italic it leans a little more
+  // than the font's slant.
+  const [low, high] = [0.4, 0.6].map((fraction) => ({ y: ctx.xHeight * fraction, run: shape.runsAt(ctx.xHeight * fraction)[0] }));
+  const lean = (high.run[0] - low.run[0]) / (high.y - low.y);
+  const edge = (side, y) => low.run[side] + lean * (y - low.y);
+  // The heights between which the crossbar sticks out to the left of the stem.
+  const rows = [];
+  for (let y = ctx.xHeight * 0.5; y <= ctx.xHeight * 1.1; y += 5) {
+    const run = shape.runsAt(y)[0];
+    if (run && run[0] < edge(0, y) - 0.3 * thickness) rows.push(y);
+  }
+  if (!rows.length) throw new Error("no crossbar");
+  const bar = [rows[0] - 6, rows.at(-1) + 6];
+
+  /** The letter cut down to the part where every one of `tests` (of a point, in upright coordinates) is positive. */
+  const cut = (...tests) =>
+    outline
+      .map((contour) => tests.reduce((polygon, test) => clip(polygon, (point) => test({ x: point.x - point.y * ctx.slant, y: point.y })), flatten(contour)))
+      .filter((polygon) => polygon.length >= 3)
+      .map((polygon) => polygon.map((point) => ({ ...point, on: true })));
+  // The letter is cut exactly at the top and bottom of the crossbar, and a
+  // piece of bare stem covers the seams. It has to be wound the same way as
+  // the letter, or the overlap would come out as a hole.
+  const area = (contour) => contour.reduce((sum, p, i) => sum + p.x * contour[(i + 1) % contour.length].y - contour[(i + 1) % contour.length].x * p.y, 0);
+  const winding = Math.sign(area(outline.reduce((a, b) => (Math.abs(area(a)) > Math.abs(area(b)) ? a : b))));
+  const corners = [[0, bar[0] - 10], [0, bar[1] + 10], [1, bar[1] + 10], [1, bar[0] - 10]].map(([side, y]) => ({ x: edge(side, y) + y * ctx.slant, y, on: true }));
+  const seam = Math.sign(area(corners)) === winding ? corners : corners.reverse();
+
+  // Everything here is in the coordinates of a letter that has not moved.
+  const shift = (DOUBLE_STEMS_APART - (advance - ctx.cell / 2 - thickness)) / 2;
+  // The first one's end reaches half way into the second one's stem.
+  const reach = stem.right + DOUBLE_STEMS_APART + thickness / 2;
+  const above = (p) => p.y - bar[1];
+  const below = (p) => bar[0] - p.y;
+  const [ended, other] = end === "top" ? [above, below] : [below, above];
+  const first = [
+    seam,
+    // The crossbar reaches no further left than it does on a letter on its own.
+    ...cut((p) => p.y - bar[0], (p) => bar[1] - p.y, (p) => p.x - (shape.xMin + shift)),
+    ...cut(ended, (p) => reach - p.x),
+    ...cut(other),
+  ];
+  const second = [
+    seam,
+    ...cut((p) => p.y - bar[0], (p) => bar[1] - p.y, (p) => shape.xMax - shift - p.x),
+    ...cut(ended, (p) => shape.xMax - shorter - p.x),
+    ...cut(other),
+  ];
+  return [...moved(first, -shift), ...moved(second, width - advance + shift)];
 }
 
 /**
@@ -897,6 +965,16 @@ const RULES = [
       const placedRight = rightIsStem ? placedStem(ctx, second, chars[1], rightDx - shift, placedLeft) : moved(right, rightDx - shift);
       return [...placedLeft, ...placedRight];
     },
+  },
+  {
+    name: "tt",
+    applies: (first, second) => first === "t" && second === "t",
+    design: (ctx, first, second, width) => doubled(ctx, first, width, { end: "bottom", shorter: TT_TAIL_SHORTER }),
+  },
+  {
+    name: "ff",
+    applies: (first, second) => first === "f" && second === "f",
+    design: (ctx, first, second, width) => doubled(ctx, first, width, { end: "top" }),
   },
   {
     name: "th",

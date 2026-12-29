@@ -65,6 +65,21 @@ be above the other char, but they shouldn't touch.
 of that letter that sticks out (like the tail of 'a' or the left crossbars of
 't' and 'f') and also the swooshes of the 'l's and the tails of the 'i's
 
+#### tt
+
+The two 't's move apart by the same amount, until their stems are a little
+under three stem widths apart. One crossbar runs through both; its outer ends
+are cut back so that they reach no further out than they would normally. The
+tail of the first 't' runs into the stem of the second. The tail of the second
+is cut a little short.
+
+#### ff
+
+Like 'tt': the two 'f's move apart by the same amount, one crossbar runs
+through both, and its outer ends are cut back. The hook at the top of the
+first 'f' runs into the stem of the second. The second 'f' keeps its whole
+hook.
+
 #### th
 
 The 't' goes as far left as it can: the left end of its crossbar sits at the

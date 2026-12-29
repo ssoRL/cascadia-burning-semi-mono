@@ -49,7 +49,7 @@ If the user says they did not like how a rule turned out, remove its code and
 pairs. Rules removed so far: "f then a short letter", an early "th", "a t beside a
 short letter" (raised crossbar; it read as a small capital T), "T, then a
 short letter", "t followed by a lowercase letter" (the t and the other letter
-narrowed to fit: did not look good), and the ff and tt doubles. The two
+narrowed to fit: did not look good), and an early pair of ff and tt doubles. The two
 flat-letter rules for i and l were folded into "i or l, where-ever".
 
 The current "th" rule was chosen by the user from 80 rendered variants (a
@@ -57,6 +57,8 @@ throwaway page of one-ligature fonts, since deleted), and its README text was
 written on request to describe the pick. For a pair the user really wants,
 offering such a page of numbered variants works well. Its three distances
 (`TH_OUTWARD`, `TH_STEM_LEFT`, `TH_ARM`) are the chosen variant's, not derived.
+"tt" and "ff" were chosen the same way (60 variants each, two rounds); both are
+drawn by `doubled`, with `DOUBLE_STEMS_APART` and `TT_TAIL_SHORTER` as picked.
 
 Standing preferences from the user:
 
