@@ -1018,7 +1018,7 @@ const RULES = [
   },
   {
     name: "a then a 'flat' letter",
-    applies: (first, second) => first === "a" && FLAT_LEFT.includes(second),
+    applies: (first, second) => first === "a" && (FLAT_LEFT + STICKS_OUT_LEFT).includes(second),
     design(ctx, first, second, width, chars) {
       const n = ctx.glyphOf("n");
       const stemAt = (weight) => new Shape(ctx.outlineAt(weight, n), ctx.slant).firstStrokeWidth(ctx.xHeight / 2);
@@ -1035,7 +1035,8 @@ const RULES = [
         const outlineOf = (glyph) => (weight === ctx.weight || ctx.changed.has(glyph) ? ctx.contoursOf(glyph) : ctx.outlineAt(weight, glyph));
         const [a, letter] = [outlineOf(first), outlineOf(second)];
         const left = chopped(ctx, first, { outline: a, right: stemOf(ctx, first, "right", new Shape(a, ctx.slant)).right });
-        const right = SERIFS_LEFT.includes(chars[1])
+        // The serifs of an r and the left end of the crossbar of a t or f come off.
+        const right = (SERIFS_LEFT + STICKS_OUT_LEFT).includes(chars[1])
           ? chopped(ctx, second, { outline: letter, left: stemOf(ctx, second, "left", new Shape(letter, ctx.slant)).left })
           : letter;
         const [leftShape, rightShape] = [new Shape(left, ctx.slant), new Shape(right, ctx.slant)];

@@ -95,3 +95,6 @@ When an a is followed by a letter than is flat on the left side, or, like 'r'
 can be made flat by cutting of its left tail, cut off the a's tail and make it
 closer to the letter on its right and make both a little narrower and shift them
 outwards so that kerning remains reasonable with the letters around them.
+
+t and f can have their left protruding cross bars chopped off to make them flat
+for this rule too.
